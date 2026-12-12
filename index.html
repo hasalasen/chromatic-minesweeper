@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chromatic Minesweeper</title>
+<meta name="claude:search" content="A browser Minesweeper puzzle game with a settings panel for grid rows, columns, mine count and number of tile colors. Tiles are randomly colored, each color hides an equal share of mines, and revealed tiles show per-color mine counts. Optional Adjacent and Adjacent+ rules auto-clear same-color neighbors, rows and columns when a mine is flagged. A logic puzzle in the style of classic mine-sweeping games.">
+
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --ink: #1d2330; --muted: #667085; --line: #dfe3ea;
+    --accent: #2f5bd3; --danger: #c62f37; --ok: #1f8a55;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
+  header p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 290px 1fr; gap: 18px; padding: 18px; align-items: start; }
+  @media (max-width: 820px) { .layout { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .field { display: grid; grid-template-columns: 1fr 92px; align-items: center; gap: 8px; margin-bottom: 9px; font-size: 14px; }
+  .field input, .field select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
+  .field.wide { grid-template-columns: 1fr; }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 12px; }
+  button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--line); background: #fff; padding: 6px 10px; color: var(--ink); }
+  button:hover { border-color: #b9c1cf; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); width: 100%; padding: 9px; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.07); }
+  .presets button { font-size: 12px; padding: 4px 8px; }
+  .note { font-size: 12.5px; margin-top: 10px; min-height: 1em; }
+  .note.err { color: var(--danger); } .note.info { color: var(--accent); }
+  .rules { font-size: 12.5px; color: var(--muted); line-height: 1.5; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .rules b { color: var(--ink); font-weight: 600; }
+  .rules ul { padding-left: 16px; margin: 6px 0; }
+
+  .game { min-width: 0; }
+  .statusbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .stat b { font-weight: 650; }
+  #state.win { color: var(--ok); border-color: #9fd8b9; } #state.lose { color: var(--danger); border-color: #f0b2b5; }
+  #flagMode.on { background: #fff4d6; border-color: #e7b84a; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .chip { display: flex; align-items: center; gap: 7px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .sw { width: 14px; height: 14px; border-radius: 3px; }
+  .boardwrap { overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; max-height: calc(100vh - 190px); }
+  .board { display: grid; gap: 2px; width: max-content; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  .cell { width: var(--cs); height: var(--cs); border-radius: 3px; display: flex; align-items: center; justify-content: center;
+          font-weight: 700; font-size: calc(var(--cs) * .55); line-height: 1; cursor: pointer; position: relative; }
+  .cell.hidden { background: var(--base); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.35); }
+  .cell.hidden:hover { filter: brightness(1.08); }
+  .cell.open { background: var(--light); cursor: default; box-shadow: inset 0 0 0 1px rgba(0,0,0,.05); }
+  .cell.open.chordable { cursor: pointer; }
+  .cell .counts { display: flex; flex-wrap: wrap; justify-content: center; align-content: center; gap: 0 3px; font-size: calc(var(--cs) * .34); line-height: 1.05; }
+  .cell.flag::after { content: "⚑"; color: #fff; font-size: calc(var(--cs) * .6); text-shadow: 0 1px 1px rgba(0,0,0,.45); }
+  .cell.mine::after { content: "●"; color: #1d2330; font-size: calc(var(--cs) * .55); }
+  .cell.boom { background: var(--danger) !important; }
+  .cell.boom::after { color: #fff; }
+  .cell.wrong::after { content: "✕"; color: var(--danger); font-size: calc(var(--cs) * .62); }
+  .cell.elim { animation: elim .7s ease-out; }
+  @keyframes elim { 0% { box-shadow: inset 0 0 0 3px #ffd23f; } 100% { box-shadow: inset 0 0 0 0 transparent; } }
+  .hint { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Chromatic Minesweeper</h1>
+  <p>Minesweeper with any grid size, colored tiles and optional elimination rules.</p>
+</header>
+
+<div class="layout">
+  <aside class="panel">
+    <h2>Setup</h2>
+    <div class="presets">
+      <button data-p="9,9,10">9×9 · 10</button>
+      <button data-p="16,16,40">16×16 · 40</button>
+      <button data-p="16,30,99">16×30 · 99</button>
+    </div>
+    <label class="field">Rows <input id="rows" type="number" min="3" max="60" value="12"></label>
+    <label class="field">Columns <input id="cols" type="number" min="3" max="80" value="16"></label>
+    <label class="field">Total mines <input id="mines" type="number" min="1" value="24"></label>
+    <label class="field">Colors <select id="colors">
+      <option value="1">1 (classic)</option><option value="2">2</option><option value="3" selected>3</option>
+      <option value="4">4</option><option value="5">5</option><option value="6">6</option>
+      <option value="7">7</option><option value="8">8</option>
+    </select></label>
+    <label class="field wide">Elimination rule
+      <select id="rule">
+        <option value="off">Off: no placement rule</option>
+        <option value="adj" selected>Adjacent: flagging clears the 8 neighbors</option>
+        <option value="plus">Adjacent+: flagging also clears its row and column</option>
+      </select>
+    </label>
+    <button class="primary" id="start">New game</button>
+    <div class="note" id="note"></div>
+
+    <div class="rules">
+      <b>How it works</b>
+      <ul>
+        <li>Each tile is given a random color. Every color hides the same number of mines.</li>
+        <li>A revealed tile shows how many neighboring mines are under <b>each color</b>, written in that color. In the 1-color game it is a plain number.</li>
+        <li><b>Adjacent</b>: two mines of the same color never touch. When you flag a mine, its same-color neighbors are cleared for you.</li>
+        <li><b>Adjacent+</b>: as above, and no two mines of the same color share a row or column. Flagging clears every same-color tile in the mine's row and column too.</li>
+        <li>Flag carefully: if your flag is wrong, a cleared tile may be a mine and you lose.</li>
+      </ul>
+      <b>Controls</b>: click to reveal · right-click or long-press to flag · click a number to clear around it once its flags are placed.
+    </div>
+  </aside>
+
+  <main class="game">
+    <div class="statusbar">
+      <div class="stat" id="state">Click any tile to start</div>
+      <div class="stat">Mines left <b id="left">0</b></div>
+      <div class="stat">Time <b id="time">0</b>s</div>
+      <button id="flagMode" title="When on, a tap places a flag (handy on touch screens)">⚑ Flag mode: off</button>
+      <button id="restart">↻ Restart</button>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="boardwrap" id="wrap"><div class="board" id="board"></div></div>
+    <div class="hint" id="hint"></div>
+  </main>
+</div>
+
+<script>
+const PALETTE = [
+  { name: "Red",    base: "#e5484d", light: "#fde9e9", text: "#b4232a" },
+  { name: "Blue",   base: "#3e7bfa", light: "#e7eefe", text: "#1d4ed8" },
+  { name: "Green",  base: "#30a46c", light: "#e3f5ec", text: "#17734a" },
+  { name: "Amber",  base: "#f0a020", light: "#fdf3dc", text: "#9a4d00" },
+  { name: "Purple", base: "#8e4ec6", light: "#f2e9fb", text: "#6b2fa3" },
+  { name: "Teal",   base: "#12a594", light: "#dff5f2", text: "#0b6458" },
+  { name: "Pink",   base: "#d6409f", light: "#fbe7f4", text: "#981b6a" },
+  { name: "Slate",  base: "#5f6e85", light: "#e9edf2", text: "#334155" },
+];
+const CLASSIC = { name: "Mines", base: "#a9b4c5", light: "#eef1f5", text: "#1d2330" };
+const NUMCOL = ["", "#1d4ed8", "#17734a", "#c62f37", "#4c1d95", "#9a3412", "#0e7490", "#1d2330", "#64748b"];
+
+const $ = id => document.getElementById(id);
+let S = null, timer = null, flagMode = false;
+
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function neighbors(i) {
+  const r = Math.floor(i / S.C), c = i % S.C, out = [];
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (!dr && !dc) continue;
+    const rr = r + dr, cc = c + dc;
+    if (rr >= 0 && rr < S.R && cc >= 0 && cc < S.C) out.push(rr * S.C + cc);
+  }
+  return out;
+}
+function note(msg, cls) { const n = $("note"); n.textContent = msg || ""; n.className = "note " + (cls || ""); }
+
+/* ---------- mine placement ---------- */
+function tryPlace(excl) {
+  const { R, C, K, per, rule, color } = S;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const mine = new Uint8Array(R * C);
+    let ok = true;
+    for (let k = 0; k < K && ok; k++) {
+      const cand = shuffle(S.byColor[k].filter(i => !excl.has(i)));
+      const rows = new Set(), cols = new Set();
+      let placed = 0;
+      for (const i of cand) {
+        if (placed === per) break;
+        const r = Math.floor(i / C), c = i % C;
+        if (rule === "plus" && (rows.has(r) || cols.has(c))) continue;
+        if (rule !== "off" && neighbors(i).some(n => mine[n] && color[n] === k)) continue;
+        mine[i] = 1; placed++; rows.add(r); cols.add(c);
+      }
+      if (placed < per) ok = false;
+    }
+    if (ok) return mine;
+  }
+  return null;
+}
+
+function newGame() {
+  clearInterval(timer); timer = null;
+  let R = Math.max(3, Math.min(60, +$("rows").value || 9));
+  let C = Math.max(3, Math.min(80, +$("cols").value || 9));
+  const K = +$("colors").value, rule = $("rule").value;
+  let M = Math.max(1, +$("mines").value || 1);
+  $("rows").value = R; $("cols").value = C;
+  const msgs = [];
+  if (M < K) { M = K; msgs.push(`Raised mines to ${M} so each color has at least one.`); }
+  if (M % K) { const adj = Math.floor(M / K) * K; msgs.push(`${M} mines can't be split evenly over ${K} colors, so it was changed to ${adj} (${adj / K} per color).`); M = adj; }
+  if (M > R * C - 9) { note(`Too many mines: this ${R}×${C} board fits at most ${R * C - 9}.`, "err"); return; }
+  $("mines").value = M;
+
+  const N = R * C, per = M / K;
+  const color = new Uint8Array(N);
+  const bag = shuffle(Array.from({ length: N }, (_, i) => i % K));
+  bag.forEach((k, i) => color[i] = k);
+  const byColor = Array.from({ length: K }, () => []);
+  for (let i = 0; i < N; i++) byColor[color[i]].push(i);
+
+  S = { R, C, K, M, N, per, rule, color, byColor, mine: null, counts: null,
+        open: new Uint8Array(N), flag: new Uint8Array(N), opened: 0, over: false, started: 0 };
+
+  if (rule === "plus" && per > Math.min(R, C)) {
+    note(`Adjacent+ allows at most ${Math.min(R, C)} mines per color on this board, but you asked for ${per}. Use fewer mines or a bigger board.`, "err"); S = null; render(); return;
+  }
+  if (rule !== "off" && !tryPlace(new Set())) {
+    note(`${per} mines per color won't fit under the ${rule === "plus" ? "Adjacent+" : "Adjacent"} rule here. Use fewer mines, fewer colors or a bigger board.`, "err"); S = null; render(); return;
+  }
+  note(msgs.join(" "), msgs.length ? "info" : "");
+  render();
+}
+
+function placeMines(first) {
+  const around = new Set([first, ...neighbors(first)]);
+  S.mine = tryPlace(around) || tryPlace(new Set([first])) || tryPlace(new Set());
+  const { N, K, mine, color } = S;
+  S.counts = Array.from({ length: N }, () => new Uint8Array(K));
+  S.total = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (mine[i]) for (const n of neighbors(i)) { S.counts[n][color[i]]++; S.total[n]++; }
+  S.started = Date.now();
+  timer = setInterval(() => { $("time").textContent = Math.floor((Date.now() - S.started) / 1000); }, 250);
+}
+
+/* ---------- game actions ---------- */
+function reveal(i) {
+  if (S.open[i] || S.flag[i]) return true;
+  if (S.mine[i]) { lose(i); return false; }
+  const stack = [i];
+  while (stack.length) {
+    const j = stack.pop();
+    if (S.open[j] || S.flag[j]) continue;
+    S.open[j] = 1; S.opened++; paint(j);
+    if (S.total[j] === 0) for (const n of neighbors(j)) if (!S.open[n] && !S.flag[n]) stack.push(n);
+  }
+  return true;
+}
+
+function eliminationTargets(i) {
+  const { C, R, color, rule } = S, k = color[i];
+  const set = new Set(neighbors(i));
+  if (rule === "plus") {
+    const r = Math.floor(i / C), c = i % C;
+    for (let cc = 0; cc < C; cc++) set.add(r * C + cc);
+    for (let rr = 0; rr < R; rr++) set.add(rr * C + c);
+  }
+  set.delete(i);
+  return [...set].filter(j => color[j] === k && !S.open[j] && !S.flag[j]);
+}
+
+function toggleFlag(i) {
+  if (S.over || S.open[i] || !S.mine) return;
+  S.flag[i] ^= 1; paint(i);
+  if (S.flag[i] && S.rule !== "off") {
+    for (const j of eliminationTargets(i)) {
+      if (S.open[j] || S.flag[j]) continue;
+      if (!reveal(j)) { setState(`Wrong flag: clearing around it hit a ${colorName(S.color[j])} mine.`, "lose"); return; }
+      const el = S.cells[j]; el.classList.remove("elim"); void el.offsetWidth; el.classList.add("elim");
+    }
+  }
+  updateCounters(); checkWin();
+}
+
+function chord(i) {
+  const nb = neighbors(i), have = new Uint8Array(S.K);
+  for (const n of nb) if (S.flag[n]) have[S.color[n]]++;
+  for (let k = 0; k < S.K; k++) if (have[k] !== S.counts[i][k]) return;
+  for (const n of nb) if (!S.flag[n] && !S.open[n]) { if (!reveal(n)) return; }
+  checkWin();
+}
+
+function click(i) {
+  if (!S || S.over) return;
+  if (flagMode && !S.open[i]) { toggleFlag(i); return; }
+  if (!S.mine) { placeMines(i); setState("Playing…"); }
+  if (S.open[i]) { if (S.total[i]) chord(i); return; }
+  if (S.flag[i]) return;
+  reveal(i); checkWin(); updateCounters();
+}
+
+function lose(i) {
+  S.over = true; clearInterval(timer);
+  for (let j = 0; j < S.N; j++) {
+    if (S.mine[j] && !S.flag[j]) S.cells[j].classList.add("mine");
+    if (!S.mine[j] && S.flag[j]) S.cells[j].classList.add("wrong");
+  }
+  S.cells[i].classList.add("boom");
+  setState("Boom! You hit a mine.", "lose");
+}
+function checkWin() {
+  if (S.over || S.opened !== S.N - S.M) return;
+  S.over = true; clearInterval(timer);
+  for (let j = 0; j < S.N; j++) if (S.mine[j] && !S.flag[j]) { S.flag[j] = 1; paint(j); }
+  updateCounters();
+  setState(`You win! Cleared in ${Math.floor((Date.now() - S.started) / 1000)}s.`, "win");
+}
+
+/* ---------- rendering ---------- */
+const pal = k => S.K === 1 ? CLASSIC : PALETTE[k];
+const colorName = k => S.K === 1 ? "" : PALETTE[k].name.toLowerCase();
+function setState(t, cls) { const s = $("state"); s.textContent = t; s.className = "stat " + (cls || ""); }
+
+function paint(i) {
+  const el = S.cells[i];
+  el.className = "cell " + (S.open[i] ? "open" : "hidden") + (S.flag[i] ? " flag" : "");
+  el.textContent = "";
+  if (S.open[i] && S.total[i]) {
+    el.classList.add("chordable");
+    if (S.K === 1) { el.textContent = S.total[i]; el.style.color = NUMCOL[S.total[i]]; }
+    else {
+      const box = document.createElement("div"); box.className = "counts";
+      for (let k = 0; k < S.K; k++) if (S.counts[i][k]) {
+        const s = document.createElement("span"); s.textContent = S.counts[i][k]; s.style.color = PALETTE[k].text; box.appendChild(s);
+      }
+      el.appendChild(box);
+    }
+  }
+}
+
+function render() {
+  const board = $("board"); board.innerHTML = ""; $("legend").innerHTML = "";
+  $("time").textContent = "0";
+  if (!S) { setState("Fix the setup and start a new game"); $("left").textContent = "–"; return; }
+  setState("Click any tile to start");
+  const avail = $("wrap").clientWidth - 22;
+  const min = S.K > 2 ? 30 : S.K === 2 ? 26 : 22;
+  const cs = Math.max(min, Math.min(40, Math.floor((avail - (S.C - 1) * 2) / S.C)));
+  board.style.setProperty("--cs", cs + "px");
+  board.style.gridTemplateColumns = `repeat(${S.C}, ${cs}px)`;
+  S.cells = [];
+  for (let i = 0; i < S.N; i++) {
+    const el = document.createElement("div"), p = pal(S.color[i]);
+    el.style.setProperty("--base", p.base); el.style.setProperty("--light", p.light);
+    el.className = "cell hidden"; el.dataset.i = i;
+    board.appendChild(el); S.cells.push(el);
+  }
+  updateCounters();
+  const ruleTxt = { off: "No elimination rule", adj: "Adjacent rule", plus: "Adjacent+ rule" }[S.rule];
+  $("hint").textContent = `${S.R}×${S.C} board · ${S.M} mines` + (S.K > 1 ? ` · ${S.K} colors × ${S.per} mines` : "") + ` · ${ruleTxt}`;
+}
+
+function updateCounters() {
+  if (!S) return;
+  const flags = new Array(S.K).fill(0); let tf = 0;
+  for (let i = 0; i < S.N; i++) if (S.flag[i]) { flags[S.color[i]]++; tf++; }
+  $("left").textContent = S.M - tf;
+  const lg = $("legend"); lg.innerHTML = "";
+  if (S.K === 1) return;
+  for (let k = 0; k < S.K; k++) {
+    const c = document.createElement("div"); c.className = "chip";
+    c.innerHTML = `<span class="sw" style="background:${PALETTE[k].base}"></span><span style="color:${PALETTE[k].text};font-weight:600">${PALETTE[k].name}</span><span>${S.per - flags[k]} of ${S.per} left</span>`;
+    lg.appendChild(c);
+  }
+}
+
+/* ---------- input ---------- */
+const board = $("board");
+let pressTimer = null, longPressed = false;
+board.addEventListener("click", e => {
+  const el = e.target.closest(".cell"); if (!el) return;
+  if (longPressed) { longPressed = false; return; }
+  click(+el.dataset.i);
+});
+board.addEventListener("contextmenu", e => {
+  e.preventDefault();
+  const el = e.target.closest(".cell"); if (!el || !S || S.over) return;
+  toggleFlag(+el.dataset.i);
+});
+board.addEventListener("pointerdown", e => {
+  if (e.pointerType !== "touch") return;
+  const el = e.target.closest(".cell"); if (!el) return;
+  longPressed = false;
+  pressTimer = setTimeout(() => { longPressed = true; if (S && !S.over) toggleFlag(+el.dataset.i); }, 420);
+});
+["pointerup", "pointercancel", "pointerleave"].forEach(ev => board.addEventListener(ev, () => clearTimeout(pressTimer)));
+
+$("start").onclick = newGame;
+$("restart").onclick = newGame;
+$("flagMode").onclick = () => { flagMode = !flagMode; const b = $("flagMode"); b.textContent = "⚑ Flag mode: " + (flagMode ? "on" : "off"); b.classList.toggle("on", flagMode); };
+document.querySelectorAll(".presets button").forEach(b => b.onclick = () => {
+  const [r, c, m] = b.dataset.p.split(",");
+  $("rows").value = r; $("cols").value = c; $("mines").value = m; newGame();
+});
+newGame();
+</script>
+</body>
+</html>
